@@ -1,0 +1,69 @@
+# Upptime config for hkarlsson00-spec/spec72-status  (STAGED, NOT PUSHED)
+# Public repo + GitHub Actions = $0. Checks run from GitHub Actions (about every 5 min; GitHub cannot go faster).
+# Handshake-only: every MCP check is a free JSON-RPC "initialize" (no tools/call, no x402 payment).
+owner: hkarlsson00-spec
+repo: spec72-status
+
+sites:
+  - name: spec72.dev
+    slug: spec72-dev
+    url: https://spec72.dev/
+    expectedStatusCodes:
+      - 200
+    maxResponseTime: 5000
+
+  - name: Spec72 Security Scanners MCP
+    slug: spec72-security-scanners-mcp
+    url: https://spec72.dev/api/a2a/security-mcp
+    method: POST
+    headers:
+      - "Content-Type: application/json"
+      - "Accept: application/json, text/event-stream"
+    body: '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"spec72-uptime","version":"1"}}}'
+    expectedStatusCodes:
+      - 200
+    maxResponseTime: 5000
+    __dangerous__body_down_if_text_missing: '"serverInfo"'
+
+  # Orders MCP: the live path is /api/a2a/mcp (/api/a2a/orders-mcp answers HTTP 404, verified 2026-12-20).
+  - name: Spec72 Orders MCP
+    slug: spec72-orders-mcp
+    url: https://spec72.dev/api/a2a/mcp
+    method: POST
+    headers:
+      - "Content-Type: application/json"
+      - "Accept: application/json, text/event-stream"
+    body: '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"spec72-uptime","version":"1"}}}'
+    expectedStatusCodes:
+      - 200
+    maxResponseTime: 5000
+    __dangerous__body_down_if_text_missing: '"serverInfo"'
+
+  # Stateless: an empty entry/trustManifest is answered HTTP 200 {"valid":false,...,"verifiedBy":"did:web:spec72.dev#catalog"}; nothing is stored.
+  - name: Spec72 Catalog Verify API
+    slug: spec72-catalog-verify-api
+    url: https://spec72.dev/api/catalog/verify
+    method: POST
+    headers:
+      - "Content-Type: application/json"
+    body: '{"entry":{},"trustManifest":{}}'
+    expectedStatusCodes:
+      - 200
+    maxResponseTime: 5000
+    __dangerous__body_down_if_text_missing: '"verifiedBy"'
+
+status-website:
+  baseUrl: /spec72-status
+  name: Spec72 Status
+  introTitle: "Spec72 service status"
+  introMessage: "Public uptime checks of spec72.dev and its MCP endpoints, run from GitHub Actions about every 5 minutes. MCP checks only perform the free protocol handshake (initialize). Third-party, automated, advisory."
+  navbar:
+    - title: Status
+      href: /
+    - title: spec72.dev
+      href: https://spec72.dev
+    - title: Security scanners
+      href: https://spec72.dev/security/
+
+# No notification channels are configured (no secrets needed). Upptime opens/closes GitHub issues in this repo on downtime.
+# Token note: generated workflows prefer a GitHub App token, then repo secret GH_PAT, then GITHUB_TOKEN.
