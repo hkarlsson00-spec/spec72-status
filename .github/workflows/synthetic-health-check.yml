@@ -1,0 +1,137 @@
+# Spec72 Ops — synthetic health check ($0, GitHub Actions minutes on a public repo; 0 Grok Bot credits)
+# STAGED ONLY — not committed, not pushed. Adding it to a repo needs Hans's literal SÍ.
+# Suggested target: hkarlsson00-spec/spec72-security-scanners-mcp (or spec72-status) -> .github/workflows/synthetic-health-check.yml
+# Fixture: commit fixtures/verify-attestation-known-good-report.json (repo root) or .github/workflows/fixtures/.
+# Optional repo secret: SPEC72_OPS_WEBHOOK_URL (wakes the Spec72 Ops webhook routine). Without it, a failure still fails the
+#   workflow and GitHub emails the repo owner.
+# Optional repo variable: SPEC72_HEALTH_REQUIRED=false -> a 404 on /health is a NOTICE (before the /health deploy).
+#   Once GET https://spec72.dev/health is live, leave it unset (default true) so a 404 fails the run.
+name: Spec72 synthetic health check
+
+on:
+  schedule:
+    - cron: "23 */6 * * *"   # every 6 hours (GitHub may delay scheduled runs by several minutes)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: spec72-synthetic-health
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      BASE: https://spec72.dev
+      HEALTH_REQUIRED: ${{ vars.SPEC72_HEALTH_REQUIRED || 'true' }}
+      WEBHOOK_URL: ${{ secrets.SPEC72_OPS_WEBHOOK_URL }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run synthetic checks
+        id: checks
+        shell: bash
+        run: |
+          set -uo pipefail
+          FAILS=()
+          fail() { FAILS+=("$1"); echo "::error::$1"; }
+          note() { echo "::notice::$1"; }
+
+          # 1) Smart /health
+          code=$(curl -sS -m 15 -o health.json -w "%{http_code}" "$BASE/health" || echo 000)
+          if [ "$code" = "404" ] && [ "$HEALTH_REQUIRED" != "true" ]; then
+            note "/health not deployed yet (404) - tolerated while SPEC72_HEALTH_REQUIRED != true"
+          elif [ "$code" != "200" ]; then
+            fail "/health HTTP $code (expected 200; 503 = down)"
+          else
+            python3 - <<'PY' || fail "/health JSON invalid or status not ok/degraded"
+          import json,sys
+          d=json.load(open("health.json"))
+          need={"status","mcp","tools_count","rpc_base","rpc_solana","latency_ms","timestamp"}
+          ok = need <= set(d) and d["status"] in ("ok","degraded") and d["mcp"]=="ok" and d["tools_count"]==20
+          print("health:", {k:d.get(k) for k in sorted(need)})
+          if d.get("status")=="degraded": print("::warning::/health degraded:", d.get("rpc_base"), d.get("rpc_solana"))
+          sys.exit(0 if ok else 1)
+          PY
+          fi
+
+          # 2) MCP tools/list = 20 + 6 critical tools
+          code=$(curl -sS -m 15 -o tools.json -w "%{http_code}" -X POST "$BASE/api/a2a/security-mcp" \
+            -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' \
+            -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' || echo 000)
+          if [ "$code" != "200" ]; then fail "MCP tools/list HTTP $code"; else
+            python3 - <<'PY' || fail "MCP tools/list != 20 tools or critical tool missing"
+          import json,sys
+          t=open("tools.json").read()
+          try: d=json.loads(t)
+          except Exception:
+              d=json.loads([l[5:] for l in t.splitlines() if l.startswith("data:")][-1])
+          names=[x.get("name") for x in d.get("result",{}).get("tools",[])]
+          crit=["pay_guard","tx_check","spec72_token_risk","sol_token_risk","address_risk","verify_attestation"]
+          missing=[c for c in crit if c not in names]
+          print("tools:", len(names), "missing:", missing)
+          sys.exit(0 if len(names)==20 and not missing else 1)
+          PY
+          fi
+
+          # 3) Free synthetic verify_attestation with a fixed known-good signed report (<5 s, valid, schema 1.2)
+          FIX="fixtures/verify-attestation-known-good-report.json"
+          [ -f "$FIX" ] || FIX=".github/workflows/fixtures/verify-attestation-known-good-report.json"
+          if [ ! -f "$FIX" ]; then fail "known-good fixture missing in repo"; else
+          python3 -c 'import json,sys; json.dump({"report": json.load(open(sys.argv[1]))}, open("verify-req.json","w"))' "$FIX"
+          out=$(curl -sS -m 10 -o verify.json -w "%{http_code} %{time_total}" -X POST "$BASE/api/a2a/verify-attestation" \
+            -H 'content-type: application/json' --data-binary @verify-req.json || echo "000 0")
+          code=${out% *}; t=${out#* }
+          if [ "$code" != "200" ]; then fail "verify_attestation HTTP $code"; else
+            python3 - "$t" <<'PY' || fail "verify_attestation did not validate the known-good report (or >=5 s)"
+          import json,sys
+          t=float(sys.argv[1]); d=json.load(open("verify.json"))
+          print("verify_attestation:", d.get("valid"), d.get("schema_version"), d.get("full_body_signed"), f"{t:.3f}s")
+          sys.exit(0 if d.get("valid") is True and d.get("schema_version")=="spec72-scan-output/1.2" and d.get("full_body_signed") is True and t < 5 else 1)
+          PY
+          fi
+          fi
+
+          # 4) Key public pages
+          for p in / /trust/ /security/vdp/ /.well-known/security.txt /reputation/; do
+            out=$(curl -sS -m 15 -o /dev/null -w "%{http_code} %{time_total}" "$BASE$p" || echo "000 0")
+            code=${out% *}; t=${out#* }
+            echo "page $p -> $code $t s"
+            [ "$code" = "200" ] || fail "page $p HTTP $code"
+            awk -v t="$t" 'BEGIN{exit !(t+0 > 5)}' && echo "::warning::page $p slow $t s (>5s)"
+          done
+
+          # 5) Existing service health endpoints
+          for p in /api/health /api/a2a/pay-guard; do
+            code=$(curl -sS -m 15 -o /dev/null -w "%{http_code}" "$BASE$p" || echo 000)
+            echo "$p -> $code"
+            [ "$code" = "200" ] || fail "$p HTTP $code"
+          done
+
+          if [ ${#FAILS[@]} -gt 0 ]; then
+            printf '%s\n' "${FAILS[@]}" > failures.txt
+            echo "failed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "failed=false" >> "$GITHUB_OUTPUT"
+            echo "All synthetic checks passed."
+          fi
+
+      - name: Notify Spec72 Ops webhook (only on failure, only if configured)
+        if: steps.checks.outputs.failed == 'true' && env.WEBHOOK_URL != ''
+        shell: bash
+        run: |
+          python3 - <<'PY' > payload.json
+          import json,os
+          print(json.dumps({"source":"github-actions/synthetic-health-check","repo":os.environ.get("GITHUB_REPOSITORY"),
+            "run_url": "%s/%s/actions/runs/%s" % (os.environ.get("GITHUB_SERVER_URL"), os.environ.get("GITHUB_REPOSITORY"), os.environ.get("GITHUB_RUN_ID")),
+            "failures": open("failures.txt").read().splitlines()}))
+          PY
+          curl -sS -m 15 -X POST "$WEBHOOK_URL" -H 'content-type: application/json' --data-binary @payload.json -o /dev/null -w "webhook -> %{http_code}\n" || true
+
+      - name: Fail the workflow so GitHub emails the owner
+        if: steps.checks.outputs.failed == 'true'
+        shell: bash
+        run: cat failures.txt; exit 1
