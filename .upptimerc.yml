@@ -1,7 +1,7 @@
-# Upptime config for hkarlsson00-spec/spec72-status  (STAGED, NOT PUSHED)
+# Upptime config for spec72dev/spec72-status  (STAGED, NOT PUSHED)
 # Public repo + GitHub Actions = $0. Checks run from GitHub Actions (about every 5 min; GitHub cannot go faster).
 # Handshake-only: every MCP check is a free JSON-RPC "initialize" (no tools/call, no x402 payment).
-owner: hkarlsson00-spec
+owner: spec72dev
 repo: spec72-status
 
 sites:
@@ -53,7 +53,8 @@ sites:
     __dangerous__body_down_if_text_missing: '"verifiedBy"'
 
 status-website:
-  baseUrl: /spec72-status
+  cname: status.spec72.dev
+  baseUrl: /
   name: Spec72 Status
   introTitle: "Spec72 service status"
   introMessage: "Public uptime checks of spec72.dev and its MCP endpoints, run from GitHub Actions about every 5 minutes. MCP checks only perform the free protocol handshake (initialize). Third-party, automated, advisory."

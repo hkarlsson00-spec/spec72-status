@@ -1,6 +1,6 @@
 # Spec72 Ops — synthetic health check ($0, GitHub Actions minutes on a public repo; 0 Grok Bot credits)
 # STAGED ONLY — not committed, not pushed. Adding it to a repo needs Hans's literal SÍ.
-# Suggested target: hkarlsson00-spec/spec72-security-scanners-mcp (or spec72-status) -> .github/workflows/synthetic-health-check.yml
+# Suggested target: spec72dev/spec72-security-scanners-mcp (or spec72-status) -> .github/workflows/synthetic-health-check.yml
 # Fixture: commit fixtures/verify-attestation-known-good-report.json (repo root) or .github/workflows/fixtures/.
 # Optional repo secret: SPEC72_OPS_WEBHOOK_URL (wakes the Spec72 Ops webhook routine). Without it, a failure still fails the
 #   workflow and GitHub emails the repo owner.
