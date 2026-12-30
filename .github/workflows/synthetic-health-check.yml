@@ -47,33 +47,41 @@ jobs:
           elif [ "$code" != "200" ]; then
             fail "/health HTTP $code (expected 200; 503 = down)"
           else
-            python3 - <<'PY' || fail "/health JSON invalid or status not ok/degraded"
+            python3 - <<'PY' || fail "/health JSON invalid, status not ok/degraded, or tools_count < 23"
           import json,sys
           d=json.load(open("health.json"))
           need={"status","mcp","tools_count","rpc_base","rpc_solana","latency_ms","timestamp"}
-          ok = need <= set(d) and d["status"] in ("ok","degraded") and d["mcp"]=="ok" and d["tools_count"]==20
+          # tools_count must be at least the 23 tools live since 29 Dec 2026; growth is tolerated, a drop below 23 fails.
+          MIN_TOOLS = 23
+          tc = d.get("tools_count")
+          ok = need <= set(d) and d["status"] in ("ok","degraded") and d["mcp"]=="ok" and isinstance(tc, int) and not isinstance(tc, bool) and tc >= MIN_TOOLS
           print("health:", {k:d.get(k) for k in sorted(need)})
           if d.get("status")=="degraded": print("::warning::/health degraded:", d.get("rpc_base"), d.get("rpc_solana"))
           sys.exit(0 if ok else 1)
           PY
           fi
 
-          # 2) MCP tools/list = 20 + 6 critical tools
+          # 2) MCP tools/list has at least 23 tools (live count since 29 Dec 2026; growth tolerated) and all 23 required tool names
           code=$(curl -sS -m 15 -o tools.json -w "%{http_code}" -X POST "$BASE/api/a2a/security-mcp" \
             -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' \
             -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' || echo 000)
           if [ "$code" != "200" ]; then fail "MCP tools/list HTTP $code"; else
-            python3 - <<'PY' || fail "MCP tools/list != 20 tools or critical tool missing"
+            python3 - <<'PY' || fail "MCP tools/list has fewer than 23 tools or a required tool is missing"
           import json,sys
           t=open("tools.json").read()
           try: d=json.loads(t)
           except Exception:
               d=json.loads([l[5:] for l in t.splitlines() if l.startswith("data:")][-1])
           names=[x.get("name") for x in d.get("result",{}).get("tools",[])]
-          crit=["pay_guard","tx_check","spec72_token_risk","sol_token_risk","address_risk","verify_attestation"]
-          missing=[c for c in crit if c not in names]
-          print("tools:", len(names), "missing:", missing)
-          sys.exit(0 if len(names)==20 and not missing else 1)
+          MIN_TOOLS = 23
+          required=["auto_scan","tx_check","frontend_scan","domain_probe","agent_card_check","ai_bom","mcp_drift",
+                    "address_risk","pay_guard","pay_guard_receipt_verify","check_drift","watch_target","watch_status",
+                    "verify_attestation","spec72_token_risk","spec72_prompt_firewall","spec72_output_dlp","sol_token_risk",
+                    "sol_address_risk","spec72_allowance_risk","session_policy_check","kya","secrets_scan"]
+          missing=[c for c in required if c not in names]
+          dupes=sorted({n for n in names if names.count(n) > 1})
+          print("tools:", len(names), "missing:", missing, "duplicates:", dupes)
+          sys.exit(0 if len(names) >= MIN_TOOLS and not missing and not dupes else 1)
           PY
           fi
 
